@@ -1,0 +1,5 @@
+dataset/
+dump.rdb
+*.dbf
+*.osm
+*.csv

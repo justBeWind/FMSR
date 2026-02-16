@@ -1,0 +1,10 @@
+{
+    "workbench.colorCustomizations": {
+        "editor.lineHighlightBackground": "#1073cf2d",
+        "editor.lineHighlightBorder": "#9fced11f",
+        "activityBar.background": "#2A2F2A",
+        "titleBar.activeBackground": "#3A423B",
+        "titleBar.activeForeground": "#FBFCFB"
+    },
+    "python.analysis.autoImportCompletions": false
+}
