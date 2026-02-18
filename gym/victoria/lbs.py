@@ -50,7 +50,7 @@ def get_amap_api_params(key, origin, destination, transMode, strategy, city):
     return params
 
 def get_gaode_app_key():
-    with open('/home/idagoras/code/RLSM/gym/victoria/keys.txt', 'r') as f:
+    with open('/root/autodl-tmp/RLSM/RLSM/gym/victoria/keys.txt', 'r') as f:
         return f.readline().strip()
 
 # redisKey: origin,destination,transMode,strategy
@@ -71,8 +71,22 @@ def get_route_plan(origin, destination,transMode,strategy,city,responseMode=1):
     amapParams = get_amap_api_params(amapKey, origin, destination, transMode, strategy, city)
     #print(amapParams)
     # print(amapRpUrl)
-    # get the route plan from amap api, default to JSON response
-    routePlan = requests.get(amapRpUrl, params=amapParams).json()
+    # get the route plan from amap api, with retry mechanism
+    max_retries = 5
+    routePlan = None
+    for attempt in range(max_retries):
+        try:
+            # 增加 timeout 防止卡死
+            response = requests.get(amapRpUrl, params=amapParams, timeout=10)
+            routePlan = response.json()
+            break  # 请求成功，跳出循环
+        except requests.exceptions.RequestException as e:
+            print(f"Network error caught (attempt {attempt + 1}/{max_retries}): {e}")
+            time.sleep(2)  # 等待2秒后再次重试
+            
+    if routePlan is None:
+        print('Route plan request completely failed after retries.')
+        return None
     #print(routePlan)
     if transMode  in [transit,driving,walking] and routePlan.get('status') != '1':
         print('route plan not found')
@@ -84,7 +98,7 @@ def get_route_plan(origin, destination,transMode,strategy,city,responseMode=1):
         return None
     # cache the route plan in redis, if the route plan is already cached, it will be overwritten for update
     redisClient.set(redisKey, json.dumps(routePlan))
-    time.sleep(0.34)
+    time.sleep(0.6)
     # return the route plan
     return routePlan
 

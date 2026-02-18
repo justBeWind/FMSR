@@ -133,3 +133,27 @@ def analyseFreeData1(filePaths):
         processTimes.append(totalProcessTime/n)
         totalTimes.append(totalTime/n)    
     return [processTimes,totalTimes]
+
+
+def analyse_srdr_only(file_paths):
+    srdrs = []
+    for file_path in file_paths:
+        total_srdr = 0.0
+        n = 0
+        with open(file_path, 'r') as file:
+            for line in file:
+                line = line.strip()
+                if not line:
+                    continue
+                result = json.loads(line)
+                true_quality = result.get('trueQuality', {})
+                return_quality = result.get('returnQuality', {})
+                true_distance = float(true_quality.get('distance', 0))
+                return_distance = float(return_quality.get('distance', 0))
+                srdr = return_distance / true_distance if true_distance != 0 else 1.0
+                total_srdr += srdr
+                n += 1
+        if n == 0:
+            raise ValueError(f"No valid records found in {file_path}")
+        srdrs.append(total_srdr / n)
+    return srdrs

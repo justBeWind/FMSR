@@ -3,19 +3,19 @@ import plot
 
 
 
-filePath1 = "/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=1_epsilon=2.5_stMin=10_results.txt"
-filePath2 = '/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=2_epsilon=2.5_stMin=10_results.txt'
-filePath3 = '/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=3_epsilon=2.5_stMin=10_results.txt'
-filePath4 = '/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=4_epsilon=2.5_stMin=10_results.txt'
-filePath5 = '/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=5_epsilon=2.5_stMin=10_results.txt'
-filePath6 = '/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=6_epsilon=2.5_stMin=10_results.txt'
+filePath1 = "/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=1_epsilon=2.5_stMin=10_results.txt"
+filePath2 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=2_epsilon=2.5_stMin=10_results.txt'
+filePath3 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=3_epsilon=2.5_stMin=10_results.txt'
+filePath4 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=4_epsilon=2.5_stMin=10_results.txt'
+filePath5 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=5_epsilon=2.5_stMin=10_results.txt'
+filePath6 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=6_epsilon=2.5_stMin=10_results.txt'
 
-filePath10 = "/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=1_epsilon=2.5_stMin=10_results.txt"
-filePath20 = '/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=2_epsilon=2.5_stMin=10_results.txt'
-filePath30 = '/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=3_epsilon=2.5_stMin=10_results.txt'
-filePath40 = '/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=4_epsilon=2.5_stMin=10_results.txt'
-filePath50 = '/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=5_epsilon=2.5_stMin=10_results.txt'
-filePath60 = '/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=6_epsilon=2.5_stMin=10_results.txt'
+filePath10 = "/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=1_epsilon=2.5_stMin=10_results.txt"
+filePath20 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=2_epsilon=2.5_stMin=10_results.txt'
+filePath30 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=3_epsilon=2.5_stMin=10_results.txt'
+filePath40 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=4_epsilon=2.5_stMin=10_results.txt'
+filePath50 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=5_epsilon=2.5_stMin=10_results.txt'
+filePath60 = '/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=6_epsilon=2.5_stMin=10_results.txt'
 
 
 filePathCentrek10 = 'results/guangzhou_centre_pairs_k=1_epsilon=0_stMin=10_results.txt'
@@ -129,12 +129,12 @@ fileSuburbStMinsStrategyDict = {
 
 for st in [0,1,2]:
     for stMin in [5,10,15,20]:
-        fileName = f'/home/idagoras/code/RLSM/results/v_guangzhou_centre_pairs_k=1_epsilon=2.5_stMin={stMin}_strategy={st}results.txt'
+        fileName = f'/root/autodl-tmp/RLSM/RLSM/results/v_guangzhou_centre_pairs_k=1_epsilon=2.5_stMin={stMin}_strategy={st}results.txt'
         fileCentreStMinsStrategyDict[st].append(fileName)
         
 for st in [0,1,2]:
     for stMin in [5,10,15,20]:
-        fileName = f'/home/idagoras/code/RLSM/results/v_guangzhou_suburb_pairs_k=1_epsilon=2.5_stMin={stMin}_strategy={st}results.txt'
+        fileName = f'/root/autodl-tmp/RLSM/RLSM/results/v_guangzhou_suburb_pairs_k=1_epsilon=2.5_stMin={stMin}_strategy={st}results.txt'
         fileSuburbStMinsStrategyDict[st].append(fileName)
 
 
@@ -159,16 +159,16 @@ fileSuburbEpsilonsStrategyDict = {
 
 for st in [0,1,2]:
     for epsilon in [2,4,6,8,10,12,14,16,18,20]:
-        fileName = f'/home/idagoras/code/RLSM/results/v_guangzhou_centre_pairs_k=1_epsilon={epsilon}_stMin=10_strategy={st}results.txt'
+        fileName = f'/root/autodl-tmp/RLSM/RLSM/results/v_guangzhou_centre_pairs_k=1_epsilon={epsilon}_stMin=10_strategy={st}results.txt'
         if st == 0:
-            fileName = f'/home/idagoras/code/RLSM/results/guangzhou_centre_pairs_k=1_epsilon={epsilon}_stMin=10_results.txt'
+            fileName = f'/root/autodl-tmp/RLSM/RLSM/results/guangzhou_centre_pairs_k=1_epsilon={epsilon}_stMin=10_results.txt'
         fileCentreEpsilonsStrategyDict[st].append(fileName)
         
 for st in [0,1,2]:
     for epsilon in [2,4,6,8,10,12,14,16,18,20]:
-        fileName = f'/home/idagoras/code/RLSM/results/v_guangzhou_suburb_pairs_k=1_epsilon={epsilon}_stMin=10_strategy={st}results.txt'
+        fileName = f'/root/autodl-tmp/RLSM/RLSM/results/v_guangzhou_suburb_pairs_k=1_epsilon={epsilon}_stMin=10_strategy={st}results.txt'
         if st == 0:
-            fileName = f'/home/idagoras/code/RLSM/results/guangzhou_suburb_pairs_k=1_epsilon={epsilon}_stMin=10_results.txt'
+            fileName = f'/root/autodl-tmp/RLSM/RLSM/results/guangzhou_suburb_pairs_k=1_epsilon={epsilon}_stMin=10_results.txt'
         fileSuburbEpsilonsStrategyDict[st].append(fileName)
 
 

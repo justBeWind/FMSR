@@ -12,7 +12,7 @@ centreBottomRight = (113.42000, 23.03300)
 suburbTopLeft = (113.28750,23.34322)
 suburbBottomRight = (113.38750,23.24322)
 
-dt =  pd.read_csv('/home/idagoras/code/RLSM/dataset/guangzhou_suburb_pairs.csv')
+dt =  pd.read_csv('/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_suburb_pairs.csv')
 gdf = dataset.load_city_gdf(cityName="guangzhou")
 
 rectangleTopLeft = suburbTopLeft

@@ -150,7 +150,7 @@ def testRoute(origin,destination,epsilon,l,k,poisMin,gdf,transMode,strategy,tran
 
 area = "centre"
 
-dt =  pd.read_csv(f'/home/idagoras/code/RLSM/dataset/guangzhou_{area}_pois_pairs.csv')
+dt =  pd.read_csv(f'/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_{area}_pois_pairs.csv')
 poisGdf = dataset.load_city_pois_gdf("guangzhou",area)
 transitsGdf = dataset.load_city_transits_gdf("guangzhou",area)
 rows, _ = dt.shape
@@ -165,7 +165,7 @@ for ki,k in enumerate([1,5,6]):
     for ei,epsilon in enumerate([4]):
         for l in [10]:
             for poisMin in [10]:
-                resultsSavePath = f'/home/idagoras/code/RLSM/results/fixed_guangzhou_{area}_pois_pairs_k={k}_epsilon={epsilon}_poisMin={poisMin}_l={l}_{tp}_results.txt'
+                resultsSavePath = f'/root/autodl-tmp/RLSM/RLSM/results/fixed_guangzhou_{area}_pois_pairs_k={k}_epsilon={epsilon}_poisMin={poisMin}_l={l}_{tp}_results.txt'
                 index = 0 
                 maxIndex = maxRows[ki][ei]
                 transGridsGdf = testGridPartition(topLeft,bottomRight,transitsGdf)

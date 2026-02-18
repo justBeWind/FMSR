@@ -22,7 +22,7 @@ def main():
     wayPath = '/home/idagoras/code/MapService/广州_osm/广州_osm_ways.shp'
     wayNodePath = '/home/idagoras/code/MapService/广州_osm/广州_osm_points.shp'
     osmPath = '/home/idagoras/code/MapService/map.osm'
-    semTreePath = '/home/idagoras/code/RLSM/gym/sem/semantic_tree.xml'
+    semTreePath = '/root/autodl-tmp/RLSM/RLSM/gym/sem/semantic_tree.xml'
     env = gym.make("gym/ContinuousGeoEnv-v0",
                 osmPath=osmPath,
                 wayNodePath=wayNodePath,

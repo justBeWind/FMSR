@@ -85,8 +85,8 @@ def test_draw_map():
     plot.draw_poinys_in_folium_map([centreStops,suburbStops],['blue','blue'])
     
 def test_draw_dataset_pairs_on_map():
-    suburbDf =  pd.read_csv('/home/idagoras/code/RLSM/dataset/guangzhou_suburb_pairs.csv')
-    centreDf = pd.read_csv('/home/idagoras/code/RLSM/dataset/guangzhou_centre_pairs.csv')
+    suburbDf =  pd.read_csv('/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_suburb_pairs.csv')
+    centreDf = pd.read_csv('/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_centre_pairs.csv')
     plot.draw_pairs_in_folium_map([centreDf,suburbDf],['blue','red'])
     
     

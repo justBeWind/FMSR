@@ -17,7 +17,7 @@ centreTopRight = (centreBottomRight[0], centreTopLeft[1])
 centreBottomLeft = (centreTopLeft[0], centreBottomRight[1])
 
 def get_centre_pairs():
-    path = '/home/idagoras/code/RLSM/dataset/guangzhou_centre_pairs.csv'
+    path = '/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_centre_pairs.csv'
     return pd.read_csv(path)
 
 def get_centre_grids():
@@ -36,7 +36,7 @@ suburbTopRight = (suburbBottomRight[0], suburbTopLeft[1])
 suburbBottomLeft = (suburbTopLeft[0], suburbBottomRight[1])
 
 def get_suburb_pairs():
-    path = '/home/idagoras/code/RLSM/dataset/guangzhou_suburb_pairs.csv'
+    path = '/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_suburb_pairs.csv'
     return pd.read_csv(path)
 
 def get_suburb_grids():

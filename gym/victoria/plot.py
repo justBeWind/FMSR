@@ -1,13 +1,31 @@
 import matplotlib.pyplot as plt
 import matplotlib
+import matplotlib.font_manager as fm
 import seaborn as sns
 import numpy as np
+import logging
 from pathlib import Path
 from shapely import Polygon,Point
 import geopandas as gpd
 import folium
 from folium.plugins import MarkerCluster
-plt.rcParams['font.family'] = 'WenQuanYi Zen Hei'
+
+# Reduce noisy font lookup warnings and pick the first available CJK-capable font.
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
+_preferred_fonts = [
+    "WenQuanYi Zen Hei",
+    "Noto Sans CJK SC",
+    "Noto Sans CJK JP",
+    "SimHei",
+    "Microsoft YaHei",
+    "Arial Unicode MS",
+    "DejaVu Sans",
+]
+_available_fonts = {f.name for f in fm.fontManager.ttflist}
+for _font in _preferred_fonts:
+    if _font in _available_fonts:
+        plt.rcParams["font.family"] = _font
+        break
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 plotsSavePath = BASE_DIR / "plots"
@@ -395,6 +413,29 @@ def draw_service_quality_lines_plot_1(
     _save_plot(plotsSavePath / f"{area}_service_quality_{transMode}.{plotFormat}")
     
     
+def draw_srdr_epsilon_comparison(srdr_series, epsilons, labels, colors, area, transMode="driving"):
+    fig, ax = plt.subplots()
+    markers = ['o', 's', '^', 'D', 'x', '*', 'v', '<', '>', 'p']
+    for i, series in enumerate(srdr_series):
+        ax.plot(
+            epsilons,
+            series,
+            color=colors[i % len(colors)],
+            marker=markers[i % len(markers)],
+            label=labels[i],
+            linewidth=1.8,
+        )
+    ax.set_xlabel("ε")
+    ax.set_ylabel("SRDR")
+    ax.set_xticks(epsilons)
+    ax.set_xticklabels(epsilons)
+    ax.grid(True)
+    ax.legend()
+    plt.tight_layout()
+    _save_plot(plotsSavePath / f"{area}_epsilons_{transMode}_srdr_baselines.{plotFormat}")
+    plt.clf()
+
+
 def draw_costs_muliti_bar_plot(timesList,categories,colors,labels):
     fig, ax = plt.subplots()
     num_groups = len(timesList)  # 数据组的数量

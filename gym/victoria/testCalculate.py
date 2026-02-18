@@ -14,7 +14,7 @@ suburbTopLeft = (113.28750,23.34322)
 suburbBottomRight = (113.38750,23.24322)
 
 
-dt =  pd.read_csv('/home/idagoras/code/RLSM/dataset/guangzhou_centre_pairs.csv')
+dt =  pd.read_csv('/root/autodl-tmp/RLSM/RLSM/dataset/guangzhou_centre_pairs.csv')
 rows, _ = dt.shape
 stMin = 10
 index = 0 

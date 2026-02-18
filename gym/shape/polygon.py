@@ -159,7 +159,7 @@ wayPath = '/home/idagoras/code/MapService/广州_osm/广州_osm_ways.shp'
 wayNodePath = '/home/idagoras/code/MapService/广州_osm/广州_osm_points.shp'
 osmPath = '/home/idagoras/code/MapService/map.osm'
 
-semTree = st.XmlSemTree("/home/idagoras/code/RLSM/gym/sem/semantic_tree.xml")
+semTree = st.XmlSemTree("/root/autodl-tmp/RLSM/RLSM/gym/sem/semantic_tree.xml")
 semTags = semTree.get_sem_tags()
 
 wayGdf = vi.LoadGeoDataFrame(wayPath)

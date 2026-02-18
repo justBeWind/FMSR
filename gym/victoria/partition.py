@@ -17,7 +17,7 @@ def osm_tags_count(dt):
     return len(tags)
 
 def partition_stops_into_grids(maxResolution,rectangleTopLeft,rectangleBottomRight, locationsGdf):
-    #fileName = f"/home/idagoras/code/RLSM/dataset/grids/{maxResolution}:{rectangleTopLeft},{rectangleBottomRight}.geojson"
+    #fileName = f"/root/autodl-tmp/RLSM/RLSM/dataset/grids/{maxResolution}:{rectangleTopLeft},{rectangleBottomRight}.geojson"
     #currentDir = os.getcwd()
     #filePath = os.path.join(currentDir,fileName)
     
