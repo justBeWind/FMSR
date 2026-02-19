@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 
+import lbs
 import plot
 import resultAnalyser
 
@@ -11,7 +12,12 @@ RESULTS_DIR = BASE_DIR / "results"
 
 def _parse_args():
     parser_ = argparse.ArgumentParser(
-        description="Analyse driving baseline SRDR and draw epsilon curves."
+        description="Analyse free-mode baseline SRDR and draw epsilon curves."
+    )
+    parser_.add_argument(
+        "--trans-mode",
+        choices=[lbs.driving, lbs.bicycling],
+        default=lbs.driving,
     )
     parser_.add_argument(
         "--areas",
@@ -37,6 +43,12 @@ def _parse_args():
         default="legacy",
         help="Use legacy FMSR result files for strict alignment with old figures, or baseline files from testBaselineDriving.py.",
     )
+    parser_.add_argument(
+        "--legacy-max-rows",
+        type=int,
+        default=200,
+        help="When fmsr-source=legacy, use only the first N rows per file for consistent sample size.",
+    )
     parser_.add_argument("--strict", action="store_true")
     return parser_.parse_args()
 
@@ -59,17 +71,17 @@ def _method_color(method):
     return mapping[method]
 
 
-def _files_for(area, method, epsilons, k, pois_min, l_diversity, fmsr_source):
+def _files_for(area, method, epsilons, k, pois_min, l_diversity, fmsr_source, trans_mode):
     files = []
     for epsilon in epsilons:
         if method == "fmsr" and fmsr_source == "legacy":
             file_path = RESULTS_DIR / (
                 f"guangzhou_{area}_pois_pairs_k={k}_epsilon={epsilon}"
-                f"_poisMin={pois_min}_l={l_diversity}_driving_results.txt"
+                f"_poisMin={pois_min}_l={l_diversity}_{trans_mode}_results.txt"
             )
         else:
             file_path = RESULTS_DIR / (
-                f"driving_baseline_{method}_guangzhou_{area}_k={k}_epsilon={epsilon}"
+                f"{trans_mode}_baseline_{method}_guangzhou_{area}_k={k}_epsilon={epsilon}"
                 f"_poisMin={pois_min}_l={l_diversity}_results.txt"
             )
         files.append(file_path)
@@ -93,6 +105,7 @@ def main():
                 args.pois_min,
                 args.l_diversity,
                 args.fmsr_source,
+                args.trans_mode,
             )
             missing = [str(file_path) for file_path in files if not file_path.exists()]
             if missing:
@@ -104,7 +117,15 @@ def main():
                     raise FileNotFoundError(message)
                 print(f"[warn] {message}. Skip method.")
                 continue
-            srdr = resultAnalyser.analyse_srdr_only([str(file_path) for file_path in files])
+            max_rows_per_file = (
+                args.legacy_max_rows
+                if method == "fmsr" and args.fmsr_source == "legacy"
+                else None
+            )
+            srdr = resultAnalyser.analyse_srdr_only(
+                [str(file_path) for file_path in files],
+                max_rows_per_file=max_rows_per_file,
+            )
             srdr_series.append(srdr)
             labels.append(_method_label(method))
             colors.append(_method_color(method))
@@ -121,7 +142,7 @@ def main():
             labels=labels,
             colors=colors,
             area=area,
-            transMode="driving",
+            transMode=args.trans_mode,
         )
 
 

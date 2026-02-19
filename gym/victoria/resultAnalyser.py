@@ -135,13 +135,15 @@ def analyseFreeData1(filePaths):
     return [processTimes,totalTimes]
 
 
-def analyse_srdr_only(file_paths):
+def analyse_srdr_only(file_paths, max_rows_per_file=None):
     srdrs = []
     for file_path in file_paths:
         total_srdr = 0.0
         n = 0
         with open(file_path, 'r') as file:
             for line in file:
+                if max_rows_per_file is not None and n >= max_rows_per_file:
+                    break
                 line = line.strip()
                 if not line:
                     continue

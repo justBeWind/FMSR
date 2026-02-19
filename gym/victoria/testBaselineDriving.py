@@ -195,7 +195,17 @@ def _sample_sageo(point, epsilon, k, transit_rows, pois_rows, alpha, beta):
     return np.random.choice(candidates, size=k, p=probs)
 
 
-def _route_merge_and_quality(origin, destination, shift_origin, shift_destination, strategy):
+def _parse_route_graph(route, trans_mode):
+    if trans_mode == lbs.bicycling:
+        parsed = route_parser.parse_bicycling_route_to_digraph(route)
+    else:
+        parsed = route_parser.parse_free_route_to_digraph(route)
+    if not parsed:
+        return None
+    return parsed[0]
+
+
+def _route_merge_and_quality(origin, destination, shift_origin, shift_destination, strategy, trans_mode):
     origin_str = tsr.locationToLocationStr(origin)
     destination_str = tsr.locationToLocationStr(destination)
     shift_origin_str = tsr.locationToLocationStr(shift_origin)
@@ -203,38 +213,38 @@ def _route_merge_and_quality(origin, destination, shift_origin, shift_destinatio
     r1 = lbs.get_route_plan(
         origin=shift_origin_str,
         destination=shift_destination_str,
-        transMode=lbs.driving,
+        transMode=trans_mode,
         strategy=strategy,
         city="guangzhou",
     )
     r2 = lbs.get_route_plan(
         origin=origin_str,
         destination=shift_origin_str,
-        transMode=lbs.driving,
+        transMode=trans_mode,
         strategy=strategy,
         city="guangzhou",
     )
     r3 = lbs.get_route_plan(
         origin=shift_destination_str,
         destination=destination_str,
-        transMode=lbs.driving,
+        transMode=trans_mode,
         strategy=strategy,
         city="guangzhou",
     )
     if r1 is None or r2 is None or r3 is None:
         return None, None
-    g1 = route_parser.parse_free_route_to_digraph(r1)
-    g2 = route_parser.parse_free_route_to_digraph(r2)
-    g3 = route_parser.parse_free_route_to_digraph(r3)
-    if not g1 or not g2 or not g3:
+    g1 = _parse_route_graph(r1, trans_mode)
+    g2 = _parse_route_graph(r2, trans_mode)
+    g3 = _parse_route_graph(r3, trans_mode)
+    if g1 is None or g2 is None or g3 is None:
         return None, None
-    merged_graph = nx.compose_all([g1[0], g2[0], g3[0]])
+    merged_graph = nx.compose_all([g1, g2, g3])
     try:
         route = nx.shortest_path(merged_graph, origin_str, destination_str)
     except Exception:
         return None, None
     quality = route_parser.calculate_route_service_quality_in_diGraph(
-        route, merged_graph, lbs.driving
+        route, merged_graph, trans_mode
     )
     return route, quality
 
@@ -281,7 +291,7 @@ def _run_for_method_area_epsilon(
     privacy_weight_dict,
 ):
     output_path = RESULTS_DIR / (
-        f"driving_baseline_{method}_guangzhou_{area}_k={args.k}_epsilon={epsilon}"
+        f"{args.trans_mode}_baseline_{method}_guangzhou_{area}_k={args.k}_epsilon={epsilon}"
         f"_poisMin={args.pois_min}_l={args.l_diversity}_results.txt"
     )
     if output_path.exists() and not args.overwrite:
@@ -352,6 +362,7 @@ def _run_for_method_area_epsilon(
                     (shift_origin.x, shift_origin.y),
                     (shift_destination.x, shift_destination.y),
                     args.strategy,
+                    args.trans_mode,
                 )
                 if route is None or quality is None:
                     continue
@@ -365,14 +376,14 @@ def _run_for_method_area_epsilon(
             true_route = lbs.get_route_plan(
                 origin=tsr.locationToLocationStr(origin),
                 destination=tsr.locationToLocationStr(destination),
-                transMode=lbs.driving,
+                transMode=args.trans_mode,
                 strategy=args.strategy,
                 city="guangzhou",
             )
             if true_route is None:
                 continue
             true_quality = route_parser.calculate_json_route_service_quality(
-                true_route, lbs.driving
+                true_route, args.trans_mode
             )
             return_quality = min(qualities, key=lambda x: x.get("duration", float("inf")))
             perf_end = time.perf_counter()
@@ -399,7 +410,12 @@ def _run_for_method_area_epsilon(
 
 
 def _parse_args():
-    parser_ = argparse.ArgumentParser(description="Run driving baselines for SRDR-epsilon.")
+    parser_ = argparse.ArgumentParser(description="Run free-mode baselines for SRDR-epsilon.")
+    parser_.add_argument(
+        "--trans-mode",
+        choices=[lbs.driving, lbs.bicycling],
+        default=lbs.driving,
+    )
     parser_.add_argument(
         "--areas",
         nargs="+",
