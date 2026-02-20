@@ -413,7 +413,7 @@ def _parse_args():
     parser_ = argparse.ArgumentParser(description="Run free-mode baselines for SRDR-epsilon.")
     parser_.add_argument(
         "--trans-mode",
-        choices=[lbs.driving, lbs.bicycling],
+        choices=[lbs.driving, lbs.bicycling, lbs.walking],
         default=lbs.driving,
     )
     parser_.add_argument(

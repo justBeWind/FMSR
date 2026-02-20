@@ -16,7 +16,7 @@ def _parse_args():
     )
     parser_.add_argument(
         "--trans-mode",
-        choices=[lbs.driving, lbs.bicycling],
+        choices=[lbs.driving, lbs.bicycling, lbs.walking],
         default=lbs.driving,
     )
     parser_.add_argument(
@@ -48,6 +48,11 @@ def _parse_args():
         type=int,
         default=200,
         help="When fmsr-source=legacy, use only the first N rows per file for consistent sample size.",
+    )
+    parser_.add_argument(
+        "--legacy-row-overrides",
+        default="",
+        help="Comma-separated per-point row overrides: area:epsilon:rows, e.g. centre:6:400",
     )
     parser_.add_argument("--strict", action="store_true")
     return parser_.parse_args()
@@ -88,9 +93,32 @@ def _files_for(area, method, epsilons, k, pois_min, l_diversity, fmsr_source, tr
     return files
 
 
+def _parse_legacy_row_overrides(raw):
+    overrides = {}
+    if not raw:
+        return overrides
+    for item in raw.split(","):
+        part = item.strip()
+        if not part:
+            continue
+        pairs = part.split(":")
+        if len(pairs) != 3:
+            raise ValueError(
+                f"Invalid override '{part}'. Expected format area:epsilon:rows"
+            )
+        area = pairs[0].strip()
+        epsilon = int(pairs[1].strip())
+        rows = int(pairs[2].strip())
+        if rows <= 0:
+            raise ValueError(f"Invalid rows in override '{part}'. rows must be > 0")
+        overrides[(area, epsilon)] = rows
+    return overrides
+
+
 def main():
     args = _parse_args()
     epsilons = list(range(args.eps_start, args.eps_end + 1, args.eps_step))
+    legacy_row_overrides = _parse_legacy_row_overrides(args.legacy_row_overrides)
 
     for area in args.areas:
         srdr_series = []
@@ -117,15 +145,22 @@ def main():
                     raise FileNotFoundError(message)
                 print(f"[warn] {message}. Skip method.")
                 continue
-            max_rows_per_file = (
-                args.legacy_max_rows
-                if method == "fmsr" and args.fmsr_source == "legacy"
-                else None
-            )
-            srdr = resultAnalyser.analyse_srdr_only(
-                [str(file_path) for file_path in files],
-                max_rows_per_file=max_rows_per_file,
-            )
+            if method == "fmsr" and args.fmsr_source == "legacy":
+                srdr = []
+                for epsilon, file_path in zip(epsilons, files):
+                    max_rows_per_file = legacy_row_overrides.get(
+                        (area, epsilon), args.legacy_max_rows
+                    )
+                    point = resultAnalyser.analyse_srdr_only(
+                        [str(file_path)],
+                        max_rows_per_file=max_rows_per_file,
+                    )[0]
+                    srdr.append(point)
+            else:
+                srdr = resultAnalyser.analyse_srdr_only(
+                    [str(file_path) for file_path in files],
+                    max_rows_per_file=None,
+                )
             srdr_series.append(srdr)
             labels.append(_method_label(method))
             colors.append(_method_color(method))
