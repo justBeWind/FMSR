@@ -7,8 +7,8 @@ import geopandas as gpd
 import networkx as nx
 import numpy as np
 import pandas as pd
-from geopy.distance import great_circle
 from shapely import Point
+from shapely.strtree import STRtree
 
 import dataset
 import lbs
@@ -71,7 +71,82 @@ def _load_grids(area, resolution=10):
     pois_grids = partition.partition_pois_into_grids(
         resolution, top_left, bottom_right, pois_gdf
     )
-    return pois_gdf, transit_grids, pois_grids
+    transit_candidates = _extract_all_transit_candidates(transits_gdf)
+    sensitive_semantic_index = _build_sensitive_semantic_index(pois_gdf)
+    return (
+        pois_gdf,
+        transit_grids,
+        pois_grids,
+        transit_candidates,
+        sensitive_semantic_index,
+    )
+
+
+def _extract_all_transit_candidates(transits_gdf):
+    candidates = []
+    seen = set()
+    for geometry in transits_gdf.geometry:
+        if geometry is None or geometry.is_empty:
+            continue
+        if geometry.geom_type == "Point":
+            point_list = [geometry]
+        elif geometry.geom_type == "MultiPoint":
+            point_list = list(geometry.geoms)
+        else:
+            continue
+        for point in point_list:
+            key = (round(float(point.x), 7), round(float(point.y), 7))
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(point)
+    return candidates
+
+
+def _base_sensitivity_for_semtypes(sem_types):
+    if sem_types is None:
+        return None
+    max_s = 0.0
+    for sem_type in str(sem_types).split("|"):
+        sem_type = sem_type.strip()
+        for key, level in SENSITIVE_LEVEL_DICT.items():
+            if sem_type.startswith(key):
+                max_s = max(max_s, LEVEL_TO_SENSITIVITY[level])
+    return max_s if max_s > 0 else None
+
+
+def _build_sensitive_semantic_index(pois_gdf):
+    geometries = []
+    sensitivities = []
+    for row in pois_gdf.itertuples():
+        sensitivity = _base_sensitivity_for_semtypes(getattr(row, "semTypes", ""))
+        if sensitivity is None:
+            continue
+        geometry = getattr(row, "geometry", None)
+        if geometry is None or geometry.is_empty or geometry.geom_type != "Point":
+            continue
+        geometries.append(geometry)
+        sensitivities.append(float(sensitivity))
+    if not geometries:
+        return None
+    return {
+        "tree": STRtree(geometries),
+        "geometries": geometries,
+        "sensitivities": sensitivities,
+    }
+
+
+def _nearest_sensitive_center(point, sensitive_semantic_index):
+    if sensitive_semantic_index is None:
+        return point, LEVEL_TO_SENSITIVITY[3]
+    point_geom = Point(point)
+    nearest_idx = sensitive_semantic_index["tree"].nearest(point_geom)
+    if nearest_idx is None:
+        return point, LEVEL_TO_SENSITIVITY[3]
+    nearest_idx = int(nearest_idx)
+    center = sensitive_semantic_index["geometries"][nearest_idx]
+    sensitivity = sensitive_semantic_index["sensitivities"][nearest_idx]
+    return (float(center.x), float(center.y)), float(sensitivity)
 
 
 def _build_privacy_weight_dict(sensitive_level_dict, level_coefficients_dict, pois_gdf, epsilon):
@@ -160,32 +235,74 @@ def _sample_fmsr(point, epsilon, k, transit_rows, pois_rows, l_diversity, pois_m
     return pem.choice(candidates, point, effective_epsilon / k, k)
 
 
-def _sample_standard_geoi(point, epsilon, k, transit_rows):
-    candidates = _select_standard_candidates(transit_rows)
+def _sample_standard_geoi(point, epsilon, k, transit_rows, all_transit_candidates, mode):
+    candidates = all_transit_candidates if all_transit_candidates else _select_standard_candidates(transit_rows)
     if not candidates:
         return None
-    return pem.choice(candidates, point, epsilon / k if k > 0 else epsilon, k)
+    effective_epsilon = epsilon / k if k > 0 else epsilon
+    if mode == "discrete":
+        return pem.choice_geo_i(candidates, point, effective_epsilon, k)
+    if mode == "continuous":
+        if effective_epsilon <= 0:
+            return np.random.choice(candidates, size=k)
+        sampled = []
+        for _ in range(k):
+            noisy_point = pem.sample_planar_laplace_point(point, effective_epsilon)
+            nearest = pem.nearest_candidate(candidates, noisy_point)
+            sampled.append(nearest)
+        return np.array(sampled, dtype=object)
+    raise ValueError(f"Unsupported standard Geo-I mode: {mode}")
 
 
-def _sample_sageo(point, epsilon, k, transit_rows, pois_rows, alpha, beta):
-    candidates = _select_standard_candidates(transit_rows)
+def _sample_sageo(
+    point,
+    epsilon,
+    k,
+    transit_rows,
+    pois_rows,
+    all_transit_candidates,
+    mode,
+    alpha,
+    beta,
+    sensitive_semantic_index,
+):
+    candidates = (
+        all_transit_candidates
+        if all_transit_candidates
+        else _select_standard_candidates(transit_rows)
+    )
     if not candidates:
         return None
     if epsilon <= 0:
         return np.random.choice(candidates, size=k)
-    s_base = _semantic_sensitivity(pois_rows)
+
     weights = []
-    for candidate in candidates:
-        d = great_circle((candidate.y, candidate.x), (point[1], point[0])).kilometers
-        # Eq.(7): s' = s^(beta*d+1), Eq.(5): l = alpha*s', Eq.(6): D = d+l.
-        s_prime = s_base ** (beta * d + 1.0)
-        l_curve = alpha * s_prime
-        curved_distance = d + l_curve
-        curved_distance = max(curved_distance, 1e-9)
-        weight = (epsilon * epsilon / (2.0 * np.pi * curved_distance)) * np.exp(
-            -epsilon * curved_distance
-        )
-        weights.append(weight)
+    if mode == "adapted":
+        s_base = _semantic_sensitivity(pois_rows)
+        for candidate in candidates:
+            d = pem.projected_distance_km_points(point, (candidate.x, candidate.y))
+            s_prime = s_base ** (beta * d + 1.0)
+            l_curve = alpha * s_prime
+            curved_distance = max(d + l_curve, 1e-9)
+            weight = (epsilon * epsilon / (2.0 * np.pi * curved_distance)) * np.exp(
+                -epsilon * curved_distance
+            )
+            weights.append(weight)
+    elif mode == "paper_aligned":
+        center, s0 = _nearest_sensitive_center(point, sensitive_semantic_index)
+        d_center = pem.projected_distance_km_points(point, center)
+        s_prime = s0 ** (beta * d_center + 1.0)
+        for candidate in candidates:
+            d = pem.projected_distance_km_points(point, (candidate.x, candidate.y))
+            l_curve = alpha * (s_prime ** (beta * d + 1.0))
+            # Use curved distance D=d+l as the radial variable in the Laplace-like kernel.
+            curved_distance = max(d + l_curve, 1e-12)
+            # Eq.(10)-style radial form: Fε ∝ D * exp(-εD), constants omitted in normalization.
+            weight = curved_distance * np.exp(-epsilon * curved_distance)
+            weights.append(weight)
+    else:
+        raise ValueError(f"Unsupported SAGEO mode: {mode}")
+
     probs = np.array(weights, dtype=float)
     probs_sum = probs.sum()
     if probs_sum <= 0:
@@ -193,6 +310,44 @@ def _sample_sageo(point, epsilon, k, transit_rows, pois_rows, alpha, beta):
     else:
         probs = probs / probs_sum
     return np.random.choice(candidates, size=k, p=probs)
+
+
+def _build_baseline_metadata(method, args, epsilon):
+    if method == "standard_geoi":
+        if args.standard_geoi_mode == "continuous":
+            baseline_impl = "andres2013-near-strict-continuous"
+        else:
+            baseline_impl = "andres2013-adapted-discrete"
+        baseline_meta = {
+            "mode": args.standard_geoi_mode,
+            "epsilon": float(epsilon),
+            "domain": "global_transit_candidates",
+            "distance": "projected_euclidean_km",
+        }
+        return baseline_impl, baseline_meta
+
+    if method == "sageo":
+        if args.sageo_mode == "paper_aligned":
+            baseline_impl = "min2024-paper-aligned-same-task"
+            sensitivity_center = "nearest_sensitive_poi"
+            kernel = "D_exp_neg_epsilon_D_with_D_eq_d_plus_l"
+        else:
+            baseline_impl = "min2024-adapted-same-task"
+            sensitivity_center = "current_grid_semantics"
+            kernel = "epsilon2_over_2piD_exp_neg_epsilon_D"
+        baseline_meta = {
+            "mode": args.sageo_mode,
+            "epsilon": float(epsilon),
+            "alpha": float(args.sageo_alpha),
+            "beta": float(args.sageo_beta),
+            "domain": "global_transit_candidates",
+            "distance": "projected_euclidean_km",
+            "sensitivityCenter": sensitivity_center,
+            "kernel": kernel,
+        }
+        return baseline_impl, baseline_meta
+
+    return None, None
 
 
 def _parse_route_graph(route, trans_mode):
@@ -259,8 +414,12 @@ def _sample_method(
     l_diversity,
     pois_min,
     privacy_weight_dict,
-    alpha,
-    beta,
+    sageo_mode,
+    sageo_alpha,
+    sageo_beta,
+    standard_geoi_mode,
+    all_transit_candidates,
+    sensitive_semantic_index,
 ):
     if method == "fmsr":
         return _sample_fmsr(
@@ -274,9 +433,27 @@ def _sample_method(
             privacy_weight_dict,
         )
     if method == "standard_geoi":
-        return _sample_standard_geoi(point, epsilon, k, transit_rows)
+        return _sample_standard_geoi(
+            point,
+            epsilon,
+            k,
+            transit_rows,
+            all_transit_candidates,
+            standard_geoi_mode,
+        )
     if method == "sageo":
-        return _sample_sageo(point, epsilon, k, transit_rows, pois_rows, alpha, beta)
+        return _sample_sageo(
+            point,
+            epsilon,
+            k,
+            transit_rows,
+            pois_rows,
+            all_transit_candidates,
+            sageo_mode,
+            sageo_alpha,
+            sageo_beta,
+            sensitive_semantic_index,
+        )
     raise ValueError(f"Unsupported method: {method}")
 
 
@@ -288,6 +465,8 @@ def _run_for_method_area_epsilon(
     dt,
     transit_grids,
     pois_grids,
+    transit_candidates,
+    sensitive_semantic_index,
     privacy_weight_dict,
 ):
     output_path = RESULTS_DIR / (
@@ -332,8 +511,12 @@ def _run_for_method_area_epsilon(
                 args.l_diversity,
                 args.pois_min,
                 privacy_weight_dict,
-                args.alpha,
-                args.beta,
+                args.sageo_mode,
+                args.sageo_alpha,
+                args.sageo_beta,
+                args.standard_geoi_mode,
+                transit_candidates,
+                sensitive_semantic_index,
             )
             destination_k = _sample_method(
                 method,
@@ -345,8 +528,12 @@ def _run_for_method_area_epsilon(
                 args.l_diversity,
                 args.pois_min,
                 privacy_weight_dict,
-                args.alpha,
-                args.beta,
+                args.sageo_mode,
+                args.sageo_alpha,
+                args.sageo_beta,
+                args.standard_geoi_mode,
+                transit_candidates,
+                sensitive_semantic_index,
             )
             if origin_k is None or destination_k is None:
                 continue
@@ -400,6 +587,12 @@ def _run_for_method_area_epsilon(
                 "perTimes": perf_end - perf_start,
                 "processTimes": process_end - process_start,
             }
+            if method in {"standard_geoi", "sageo"}:
+                baseline_impl, baseline_meta = _build_baseline_metadata(
+                    method, args, epsilon
+                )
+                save_dict["baselineImpl"] = baseline_impl
+                save_dict["baselineMeta"] = baseline_meta
             f.write(json.dumps(save_dict) + "\n")
             saved += 1
             if saved % 20 == 0:
@@ -439,18 +632,40 @@ def _parse_args():
     parser_.add_argument("--seed", type=int, default=2026)
     parser_.add_argument("--alpha", type=float, default=20.0)
     parser_.add_argument("--beta", type=float, default=0.5)
+    parser_.add_argument(
+        "--sageo-mode",
+        choices=["paper_aligned", "adapted"],
+        default="paper_aligned",
+    )
+    parser_.add_argument("--sageo-alpha", type=float, default=None)
+    parser_.add_argument("--sageo-beta", type=float, default=None)
+    parser_.add_argument(
+        "--standard-geoi-mode",
+        choices=["discrete", "continuous"],
+        default="discrete",
+    )
     parser_.add_argument("--overwrite", action="store_true")
     return parser_.parse_args()
 
 
 def main():
     args = _parse_args()
+    if args.sageo_alpha is None:
+        args.sageo_alpha = args.alpha
+    if args.sageo_beta is None:
+        args.sageo_beta = args.beta
     epsilons = list(range(args.eps_start, args.eps_end + 1, args.eps_step))
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     for area in args.areas:
         dt = _load_pairs(area)
-        pois_gdf, transit_grids, pois_grids = _load_grids(area)
+        (
+            pois_gdf,
+            transit_grids,
+            pois_grids,
+            transit_candidates,
+            sensitive_semantic_index,
+        ) = _load_grids(area)
         for epsilon in epsilons:
             privacy_weight_dict = _build_privacy_weight_dict(
                 SENSITIVE_LEVEL_DICT, LEVEL_COEFFICIENTS_DICT, pois_gdf, epsilon
@@ -464,6 +679,8 @@ def main():
                     dt,
                     transit_grids,
                     pois_grids,
+                    transit_candidates,
+                    sensitive_semantic_index,
                     privacy_weight_dict,
                 )
 
