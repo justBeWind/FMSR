@@ -436,6 +436,39 @@ def draw_srdr_epsilon_comparison(srdr_series, epsilons, labels, colors, area, tr
     plt.clf()
 
 
+def draw_semantic_privacy_epsilon_comparison(
+    ssr_series,
+    epsilons,
+    labels,
+    colors,
+    area,
+    transMode="driving",
+    ylabel="Semantic Re-ID Rate (SSR)",
+    output_suffix="semantic_reid_baselines",
+):
+    fig, ax = plt.subplots()
+    markers = ['o', 's', '^', 'D', 'x', '*', 'v', '<', '>', 'p']
+    for i, series in enumerate(ssr_series):
+        ax.plot(
+            epsilons,
+            series,
+            color=colors[i % len(colors)],
+            marker=markers[i % len(markers)],
+            label=labels[i],
+            linewidth=1.8,
+        )
+    ax.set_xlabel("ε")
+    ax.set_ylabel(ylabel)
+    ax.set_xticks(epsilons)
+    ax.set_xticklabels(epsilons)
+    ax.set_ylim(0.0, 1.0)
+    ax.grid(True)
+    ax.legend()
+    plt.tight_layout()
+    _save_plot(plotsSavePath / f"{area}_epsilons_{transMode}_{output_suffix}.{plotFormat}")
+    plt.clf()
+
+
 def draw_costs_muliti_bar_plot(timesList,categories,colors,labels):
     fig, ax = plt.subplots()
     num_groups = len(timesList)  # 数据组的数量

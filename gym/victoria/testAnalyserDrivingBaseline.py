@@ -54,6 +54,53 @@ def _parse_args():
         default="",
         help="Comma-separated per-point row overrides: area:epsilon:rows, e.g. centre:6:400",
     )
+    parser_.add_argument(
+        "--with-semantic-privacy",
+        dest="with_semantic_privacy",
+        action="store_true",
+        default=True,
+        help="Also calculate semantic re-identification rate and draw privacy curves.",
+    )
+    parser_.add_argument(
+        "--without-semantic-privacy",
+        dest="with_semantic_privacy",
+        action="store_false",
+        help="Disable semantic privacy analysis and only draw SRDR curves.",
+    )
+    parser_.add_argument(
+        "--pairs-source",
+        default="dataset/guangzhou_{area}_pois_pairs.csv",
+        help="Pairs CSV path template, supports {area}.",
+    )
+    parser_.add_argument(
+        "--poi-source",
+        default="dataset/guangzhou_{area}_pois.shp",
+        help="POI shp path template, supports {area}.",
+    )
+    parser_.add_argument(
+        "--semantic-topk",
+        type=int,
+        default=3,
+        help="Top-k semantic hit rate parameter when semantic privacy is enabled.",
+    )
+    parser_.add_argument(
+        "--semantic-attack",
+        choices=["bayes", "nearest"],
+        default="bayes",
+        help="Semantic attack model: nearest-POI inference or mechanism-aware Bayesian inference.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-sageo-alpha",
+        type=float,
+        default=2.0,
+        help="Bayesian attacker's assumed SAGEO alpha when metadata is missing.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-sageo-beta",
+        type=float,
+        default=0.5,
+        help="Bayesian attacker's assumed SAGEO beta when metadata is missing.",
+    )
     parser_.add_argument("--strict", action="store_true")
     return parser_.parse_args()
 
@@ -115,13 +162,45 @@ def _parse_legacy_row_overrides(raw):
     return overrides
 
 
+def _resolve_area_path(path_template, area):
+    rendered = path_template.format(area=area)
+    path = Path(rendered)
+    if path.is_absolute():
+        return path
+    return BASE_DIR / path
+
+
 def main():
     args = _parse_args()
     epsilons = list(range(args.eps_start, args.eps_end + 1, args.eps_step))
     legacy_row_overrides = _parse_legacy_row_overrides(args.legacy_row_overrides)
 
     for area in args.areas:
+        pairs_csv_path = _resolve_area_path(args.pairs_source, area)
+        poi_shp_path = _resolve_area_path(args.poi_source, area)
+        if args.with_semantic_privacy:
+            missing_privacy_inputs = [
+                str(path)
+                for path in [pairs_csv_path, poi_shp_path]
+                if not path.exists()
+            ]
+            if missing_privacy_inputs:
+                message = (
+                    f"Missing semantic privacy input files for area={area}. "
+                    f"First missing: {missing_privacy_inputs[0]}"
+                )
+                if args.strict:
+                    raise FileNotFoundError(message)
+                print(f"[warn] {message}. Disable semantic privacy for this area.")
+                with_semantic_privacy = False
+            else:
+                with_semantic_privacy = True
+        else:
+            with_semantic_privacy = False
+
         srdr_series = []
+        ssr_series = []
+        topk_series = []
         labels = []
         colors = []
         for method in args.methods:
@@ -147,6 +226,8 @@ def main():
                 continue
             if method == "fmsr" and args.fmsr_source == "legacy":
                 srdr = []
+                ssr = []
+                topk = []
                 for epsilon, file_path in zip(epsilons, files):
                     max_rows_per_file = legacy_row_overrides.get(
                         (area, epsilon), args.legacy_max_rows
@@ -156,12 +237,89 @@ def main():
                         max_rows_per_file=max_rows_per_file,
                     )[0]
                     srdr.append(point)
+                    if with_semantic_privacy:
+                        if args.semantic_attack == "nearest":
+                            privacy_point = resultAnalyser.analyse_semantic_reid_rate(
+                                [str(file_path)],
+                                str(pairs_csv_path),
+                                str(poi_shp_path),
+                                max_rows_per_file=max_rows_per_file,
+                            )[0]
+                            topk_point = resultAnalyser.analyse_semantic_topk_hit_rate(
+                                [str(file_path)],
+                                str(pairs_csv_path),
+                                str(poi_shp_path),
+                                topk=args.semantic_topk,
+                                max_rows_per_file=max_rows_per_file,
+                            )[0]
+                        else:
+                            privacy_point = resultAnalyser.analyse_semantic_bayes_hit_rate(
+                                [str(file_path)],
+                                str(pairs_csv_path),
+                                str(poi_shp_path),
+                                method=method,
+                                topk=1,
+                                max_rows_per_file=max_rows_per_file,
+                                sageo_alpha=args.semantic_bayes_sageo_alpha,
+                                sageo_beta=args.semantic_bayes_sageo_beta,
+                            )[0]
+                            topk_point = resultAnalyser.analyse_semantic_bayes_hit_rate(
+                                [str(file_path)],
+                                str(pairs_csv_path),
+                                str(poi_shp_path),
+                                method=method,
+                                topk=args.semantic_topk,
+                                max_rows_per_file=max_rows_per_file,
+                                sageo_alpha=args.semantic_bayes_sageo_alpha,
+                                sageo_beta=args.semantic_bayes_sageo_beta,
+                            )[0]
+                        ssr.append(privacy_point)
+                        topk.append(topk_point)
             else:
                 srdr = resultAnalyser.analyse_srdr_only(
                     [str(file_path) for file_path in files],
                     max_rows_per_file=None,
                 )
+                if with_semantic_privacy:
+                    if args.semantic_attack == "nearest":
+                        ssr = resultAnalyser.analyse_semantic_reid_rate(
+                            [str(file_path) for file_path in files],
+                            str(pairs_csv_path),
+                            str(poi_shp_path),
+                            max_rows_per_file=None,
+                        )
+                        topk = resultAnalyser.analyse_semantic_topk_hit_rate(
+                            [str(file_path) for file_path in files],
+                            str(pairs_csv_path),
+                            str(poi_shp_path),
+                            topk=args.semantic_topk,
+                            max_rows_per_file=None,
+                        )
+                    else:
+                        ssr = resultAnalyser.analyse_semantic_bayes_hit_rate(
+                            [str(file_path) for file_path in files],
+                            str(pairs_csv_path),
+                            str(poi_shp_path),
+                            method=method,
+                            topk=1,
+                            max_rows_per_file=None,
+                            sageo_alpha=args.semantic_bayes_sageo_alpha,
+                            sageo_beta=args.semantic_bayes_sageo_beta,
+                        )
+                        topk = resultAnalyser.analyse_semantic_bayes_hit_rate(
+                            [str(file_path) for file_path in files],
+                            str(pairs_csv_path),
+                            str(poi_shp_path),
+                            method=method,
+                            topk=args.semantic_topk,
+                            max_rows_per_file=None,
+                            sageo_alpha=args.semantic_bayes_sageo_alpha,
+                            sageo_beta=args.semantic_bayes_sageo_beta,
+                        )
             srdr_series.append(srdr)
+            if with_semantic_privacy:
+                ssr_series.append(ssr)
+                topk_series.append(topk)
             labels.append(_method_label(method))
             colors.append(_method_color(method))
 
@@ -171,6 +329,19 @@ def main():
         print(f"[info] area={area} epsilons={epsilons}")
         for label, series in zip(labels, srdr_series):
             print(f"[info] {label}: {series}")
+        if with_semantic_privacy:
+            for label, series in zip(labels, ssr_series):
+                if args.semantic_attack == "nearest":
+                    print(f"[info] {label} SSR(non-transport nearest): {series}")
+                else:
+                    print(f"[info] {label} Bayesian semantic Top-1 hit: {series}")
+            for label, series in zip(labels, topk_series):
+                if args.semantic_attack == "nearest":
+                    print(f"[info] {label} Top-{args.semantic_topk} semantic hit: {series}")
+                else:
+                    print(
+                        f"[info] {label} Bayesian semantic Top-{args.semantic_topk} hit: {series}"
+                    )
         plot.draw_srdr_epsilon_comparison(
             srdr_series=srdr_series,
             epsilons=epsilons,
@@ -179,6 +350,37 @@ def main():
             area=area,
             transMode=args.trans_mode,
         )
+        if with_semantic_privacy:
+            if args.semantic_attack == "nearest":
+                reid_ylabel = "Semantic Re-ID Rate (SSR, non-transport nearest)"
+                reid_suffix = "semantic_reid_baselines"
+                topk_ylabel = f"Semantic Top-{args.semantic_topk} Hit Rate"
+                topk_suffix = f"semantic_top{args.semantic_topk}_hit_baselines"
+            else:
+                reid_ylabel = "Semantic Re-ID Rate (Bayesian Top-1 hit)"
+                reid_suffix = "semantic_bayes_reid_baselines"
+                topk_ylabel = f"Semantic Top-{args.semantic_topk} Hit Rate (Bayesian)"
+                topk_suffix = f"semantic_bayes_top{args.semantic_topk}_hit_baselines"
+            plot.draw_semantic_privacy_epsilon_comparison(
+                ssr_series=ssr_series,
+                epsilons=epsilons,
+                labels=labels,
+                colors=colors,
+                area=area,
+                transMode=args.trans_mode,
+                ylabel=reid_ylabel,
+                output_suffix=reid_suffix,
+            )
+            plot.draw_semantic_privacy_epsilon_comparison(
+                ssr_series=topk_series,
+                epsilons=epsilons,
+                labels=labels,
+                colors=colors,
+                area=area,
+                transMode=args.trans_mode,
+                ylabel=topk_ylabel,
+                output_suffix=topk_suffix,
+            )
 
 
 if __name__ == "__main__":
