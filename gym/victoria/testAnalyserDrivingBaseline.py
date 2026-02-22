@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 import lbs
+import pandas as pd
 import plot
 import resultAnalyser
 
@@ -101,6 +102,54 @@ def _parse_args():
         default=0.5,
         help="Bayesian attacker's assumed SAGEO beta when metadata is missing.",
     )
+    parser_.add_argument(
+        "--semantic-bayes-scope",
+        choices=["open_world", "closed_world"],
+        default="open_world",
+        help="Bayesian candidate domain scope.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-prior",
+        choices=["population", "uniform", "empirical"],
+        default="population",
+        help="Prior mode for Bayesian attack.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-open-world-size",
+        type=int,
+        default=5000,
+        help="Open-world candidate OD size.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-open-world-seed",
+        type=int,
+        default=2026,
+        help="Open-world candidate sampling seed.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-distance-decay-tau-km",
+        type=float,
+        default=None,
+        help="Distance decay tau (km) for population prior. Default: auto median.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-include-eval-pairs",
+        dest="semantic_bayes_include_eval_pairs",
+        action="store_true",
+        default=True,
+        help="Include evaluation OD pairs into open-world Bayesian candidate set.",
+    )
+    parser_.add_argument(
+        "--no-semantic-bayes-include-eval-pairs",
+        dest="semantic_bayes_include_eval_pairs",
+        action="store_false",
+        help="Exclude evaluation OD pairs from open-world Bayesian candidate set.",
+    )
+    parser_.add_argument(
+        "--semantic-bayes-report-csv",
+        default="",
+        help="Optional CSV output path for SRDR/semantic metric table.",
+    )
     parser_.add_argument("--strict", action="store_true")
     return parser_.parse_args()
 
@@ -170,10 +219,18 @@ def _resolve_area_path(path_template, area):
     return BASE_DIR / path
 
 
+def _resolve_output_path(path_text):
+    path = Path(path_text)
+    if path.is_absolute():
+        return path
+    return BASE_DIR / path
+
+
 def main():
     args = _parse_args()
     epsilons = list(range(args.eps_start, args.eps_end + 1, args.eps_step))
     legacy_row_overrides = _parse_legacy_row_overrides(args.legacy_row_overrides)
+    report_rows = []
 
     for area in args.areas:
         pairs_csv_path = _resolve_area_path(args.pairs_source, area)
@@ -262,6 +319,12 @@ def main():
                                 max_rows_per_file=max_rows_per_file,
                                 sageo_alpha=args.semantic_bayes_sageo_alpha,
                                 sageo_beta=args.semantic_bayes_sageo_beta,
+                                attack_scope=args.semantic_bayes_scope,
+                                prior_mode=args.semantic_bayes_prior,
+                                open_world_size=args.semantic_bayes_open_world_size,
+                                open_world_seed=args.semantic_bayes_open_world_seed,
+                                include_eval_pairs=args.semantic_bayes_include_eval_pairs,
+                                distance_decay_tau_km=args.semantic_bayes_distance_decay_tau_km,
                             )[0]
                             topk_point = resultAnalyser.analyse_semantic_bayes_hit_rate(
                                 [str(file_path)],
@@ -272,6 +335,12 @@ def main():
                                 max_rows_per_file=max_rows_per_file,
                                 sageo_alpha=args.semantic_bayes_sageo_alpha,
                                 sageo_beta=args.semantic_bayes_sageo_beta,
+                                attack_scope=args.semantic_bayes_scope,
+                                prior_mode=args.semantic_bayes_prior,
+                                open_world_size=args.semantic_bayes_open_world_size,
+                                open_world_seed=args.semantic_bayes_open_world_seed,
+                                include_eval_pairs=args.semantic_bayes_include_eval_pairs,
+                                distance_decay_tau_km=args.semantic_bayes_distance_decay_tau_km,
                             )[0]
                         ssr.append(privacy_point)
                         topk.append(topk_point)
@@ -305,6 +374,12 @@ def main():
                             max_rows_per_file=None,
                             sageo_alpha=args.semantic_bayes_sageo_alpha,
                             sageo_beta=args.semantic_bayes_sageo_beta,
+                            attack_scope=args.semantic_bayes_scope,
+                            prior_mode=args.semantic_bayes_prior,
+                            open_world_size=args.semantic_bayes_open_world_size,
+                            open_world_seed=args.semantic_bayes_open_world_seed,
+                            include_eval_pairs=args.semantic_bayes_include_eval_pairs,
+                            distance_decay_tau_km=args.semantic_bayes_distance_decay_tau_km,
                         )
                         topk = resultAnalyser.analyse_semantic_bayes_hit_rate(
                             [str(file_path) for file_path in files],
@@ -315,6 +390,12 @@ def main():
                             max_rows_per_file=None,
                             sageo_alpha=args.semantic_bayes_sageo_alpha,
                             sageo_beta=args.semantic_bayes_sageo_beta,
+                            attack_scope=args.semantic_bayes_scope,
+                            prior_mode=args.semantic_bayes_prior,
+                            open_world_size=args.semantic_bayes_open_world_size,
+                            open_world_seed=args.semantic_bayes_open_world_seed,
+                            include_eval_pairs=args.semantic_bayes_include_eval_pairs,
+                            distance_decay_tau_km=args.semantic_bayes_distance_decay_tau_km,
                         )
             srdr_series.append(srdr)
             if with_semantic_privacy:
@@ -322,6 +403,25 @@ def main():
                 topk_series.append(topk)
             labels.append(_method_label(method))
             colors.append(_method_color(method))
+
+            for idx, epsilon in enumerate(epsilons):
+                row = {
+                    "area": area,
+                    "trans_mode": args.trans_mode,
+                    "method": method,
+                    "epsilon": epsilon,
+                    "srdr": float(srdr[idx]),
+                }
+                if with_semantic_privacy:
+                    row["semantic_top1"] = float(ssr[idx])
+                    row[f"semantic_top{args.semantic_topk}"] = float(topk[idx])
+                    row["semantic_attack"] = args.semantic_attack
+                    if args.semantic_attack == "bayes":
+                        row["bayes_scope"] = args.semantic_bayes_scope
+                        row["bayes_prior"] = args.semantic_bayes_prior
+                        row["open_world_size"] = int(args.semantic_bayes_open_world_size)
+                        row["open_world_seed"] = int(args.semantic_bayes_open_world_seed)
+                report_rows.append(row)
 
         if not srdr_series:
             print(f"[warn] area={area} has no plottable methods.")
@@ -358,9 +458,17 @@ def main():
                 topk_suffix = f"semantic_top{args.semantic_topk}_hit_baselines"
             else:
                 reid_ylabel = "Semantic Re-ID Rate (Bayesian Top-1 hit)"
-                reid_suffix = "semantic_bayes_reid_baselines"
+                if args.semantic_bayes_scope == "open_world":
+                    reid_suffix = "semantic_bayes_openworld_reid_baselines"
+                    topk_suffix = (
+                        f"semantic_bayes_openworld_top{args.semantic_topk}_hit_baselines"
+                    )
+                else:
+                    reid_suffix = "semantic_bayes_closedworld_reid_baselines"
+                    topk_suffix = (
+                        f"semantic_bayes_closedworld_top{args.semantic_topk}_hit_baselines"
+                    )
                 topk_ylabel = f"Semantic Top-{args.semantic_topk} Hit Rate (Bayesian)"
-                topk_suffix = f"semantic_bayes_top{args.semantic_topk}_hit_baselines"
             plot.draw_semantic_privacy_epsilon_comparison(
                 ssr_series=ssr_series,
                 epsilons=epsilons,
@@ -381,6 +489,12 @@ def main():
                 ylabel=topk_ylabel,
                 output_suffix=topk_suffix,
             )
+
+    if args.semantic_bayes_report_csv and report_rows:
+        output_path = _resolve_output_path(args.semantic_bayes_report_csv)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(report_rows).to_csv(output_path, index=False)
+        print(f"[info] semantic report csv saved: {output_path}")
 
 
 if __name__ == "__main__":

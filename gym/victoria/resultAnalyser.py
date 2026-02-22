@@ -593,44 +593,307 @@ def _prepare_sageo_sensitive_local(points_xy, poi_index):
     return centers, sensitivities, d_center
 
 
-def _build_bayes_attack_context(pairs_csv_path, poi_shp_path):
-    key = (str(Path(pairs_csv_path).resolve()), str(Path(poi_shp_path).resolve()))
-    if key in _BAYES_CONTEXT_CACHE:
-        return _BAYES_CONTEXT_CACHE[key]
+def _distance_bin_index(distance_km):
+    if distance_km < 1.0:
+        return 0
+    if distance_km < 3.0:
+        return 1
+    if distance_km < 8.0:
+        return 2
+    return 3
 
-    dt = pd.read_csv(key[0])
+
+def _round_meter_key(x, y):
+    return int(round(float(x) * 10.0)), int(round(float(y) * 10.0))
+
+
+def _build_open_world_candidate_pairs(
+    pairs_csv_path,
+    poi_index,
+    open_world_size,
+    open_world_seed,
+    include_eval_pairs,
+):
+    dt = pd.read_csv(str(Path(pairs_csv_path).resolve()))
     if len(dt) == 0:
         raise ValueError(f"No rows found in {pairs_csv_path}")
 
-    n = len(dt)
-    origin_xy = np.zeros((n, 2), dtype=float)
-    destination_xy = np.zeros((n, 2), dtype=float)
+    target_size = int(open_world_size)
+    if target_size <= 0:
+        raise ValueError("open_world_size must be > 0")
+
+    non_transport_xy = np.asarray(poi_index["nonTransportXY"], dtype=float)
+    non_transport_sem = list(poi_index["nonTransportSemLevel1"])
+    valid_endpoint_idx = [i for i, sem in enumerate(non_transport_sem) if str(sem)]
+    if len(valid_endpoint_idx) < 2:
+        raise ValueError(
+            "Not enough non-transport POI endpoints for open-world candidate generation"
+        )
+
+    endpoint_xy = non_transport_xy[valid_endpoint_idx]
+    endpoint_sem = [non_transport_sem[i] for i in valid_endpoint_idx]
+    rng = np.random.default_rng(int(open_world_seed))
+
+    origin_xy = []
+    destination_xy = []
     origin_sem = []
     destination_sem = []
     pair_keys = []
-    for i, row in enumerate(dt.itertuples()):
-        origin_pair = tuple(float(v) for v in str(getattr(row, "origin", "")).split(","))
-        destination_pair = tuple(
-            float(v) for v in str(getattr(row, "destination", "")).split(",")
-        )
-        if len(origin_pair) != 2 or len(destination_pair) != 2:
-            raise ValueError(f"Invalid pair row at index {i} in {pairs_csv_path}")
-        ox, oy = _point_to_meter_xy(origin_pair)
-        dx, dy = _point_to_meter_xy(destination_pair)
-        origin_xy[i, 0] = ox
-        origin_xy[i, 1] = oy
-        destination_xy[i, 0] = dx
-        destination_xy[i, 1] = dy
-        origin_sem.append(_semantic_level1_from_semtypes(getattr(row, "originType", "")))
-        destination_sem.append(
-            _semantic_level1_from_semtypes(getattr(row, "destinationType", ""))
-        )
-        pair_keys.append((_coord_key(origin_pair), _coord_key(destination_pair)))
+    seen = set()
 
-    pair_counts = {}
-    for pair_key in pair_keys:
-        pair_counts[pair_key] = pair_counts.get(pair_key, 0) + 1
-    priors = np.array([pair_counts[pair_key] / float(n) for pair_key in pair_keys])
+    eval_pair_total = len(dt)
+    eval_pair_covered = 0
+
+    if include_eval_pairs:
+        for row in dt.itertuples():
+            op = tuple(float(v) for v in str(getattr(row, "origin", "")).split(","))
+            dp = tuple(float(v) for v in str(getattr(row, "destination", "")).split(","))
+            if len(op) != 2 or len(dp) != 2:
+                continue
+            ox, oy = _point_to_meter_xy(op)
+            dx, dy = _point_to_meter_xy(dp)
+            key = (_round_meter_key(ox, oy), _round_meter_key(dx, dy))
+            if key in seen:
+                continue
+            seen.add(key)
+            origin_xy.append((ox, oy))
+            destination_xy.append((dx, dy))
+            origin_sem.append(_semantic_level1_from_semtypes(getattr(row, "originType", "")))
+            destination_sem.append(
+                _semantic_level1_from_semtypes(getattr(row, "destinationType", ""))
+            )
+            pair_keys.append(key)
+            eval_pair_covered += 1
+            if len(origin_xy) >= target_size:
+                break
+
+    if len(origin_xy) < target_size:
+        remain = target_size - len(origin_xy)
+        quota_base = remain // 4
+        quotas = [quota_base] * 4
+        for i in range(remain % 4):
+            quotas[i] += 1
+        counts = [0, 0, 0, 0]
+        attempts = 0
+        max_attempts = max(10000, remain * 400)
+        n_endpoints = len(endpoint_sem)
+
+        while len(origin_xy) < target_size and attempts < max_attempts:
+            attempts += 1
+            i = int(rng.integers(0, n_endpoints))
+            j = int(rng.integers(0, n_endpoints))
+            if i == j:
+                continue
+            ox, oy = endpoint_xy[i]
+            dx, dy = endpoint_xy[j]
+            dist_km = float(np.hypot(ox - dx, oy - dy) / 1000.0)
+            b = _distance_bin_index(dist_km)
+            if counts[b] >= quotas[b]:
+                continue
+            key = (_round_meter_key(ox, oy), _round_meter_key(dx, dy))
+            if key in seen:
+                continue
+            seen.add(key)
+            counts[b] += 1
+            origin_xy.append((float(ox), float(oy)))
+            destination_xy.append((float(dx), float(dy)))
+            origin_sem.append(str(endpoint_sem[i]))
+            destination_sem.append(str(endpoint_sem[j]))
+            pair_keys.append(key)
+
+        # Backfill any remaining quota without bin constraints.
+        attempts = 0
+        while len(origin_xy) < target_size and attempts < max_attempts:
+            attempts += 1
+            i = int(rng.integers(0, n_endpoints))
+            j = int(rng.integers(0, n_endpoints))
+            if i == j:
+                continue
+            ox, oy = endpoint_xy[i]
+            dx, dy = endpoint_xy[j]
+            key = (_round_meter_key(ox, oy), _round_meter_key(dx, dy))
+            if key in seen:
+                continue
+            seen.add(key)
+            origin_xy.append((float(ox), float(oy)))
+            destination_xy.append((float(dx), float(dy)))
+            origin_sem.append(str(endpoint_sem[i]))
+            destination_sem.append(str(endpoint_sem[j]))
+            pair_keys.append(key)
+
+    if len(origin_xy) == 0:
+        raise ValueError("Failed to generate open-world candidate pairs")
+    if include_eval_pairs and target_size >= eval_pair_total and eval_pair_covered < eval_pair_total:
+        raise ValueError(
+            "Open-world candidate generation failed to include all evaluation pairs"
+        )
+
+    origin_xy = np.asarray(origin_xy, dtype=float)
+    destination_xy = np.asarray(destination_xy, dtype=float)
+    return {
+        "originXY": origin_xy,
+        "destinationXY": destination_xy,
+        "originSem": origin_sem,
+        "destinationSem": destination_sem,
+        "pairKeys": pair_keys,
+        "evalPairTotal": eval_pair_total,
+        "evalPairCovered": eval_pair_covered,
+    }
+
+
+def _estimate_endpoint_popularity(endpoint_xy, poi_index, radius_m=500.0):
+    tree = poi_index["nonTransportTree"]
+    values = np.zeros((len(endpoint_xy),), dtype=float)
+    for i, (x, y) in enumerate(endpoint_xy):
+        query = Point(float(x), float(y)).buffer(float(radius_m))
+        idx = tree.query(query)
+        values[i] = float(len(np.unique(np.asarray(idx, dtype=int)))) + 1.0
+    return values
+
+
+def _build_population_prior_for_candidates(
+    origin_xy,
+    destination_xy,
+    poi_index,
+    tau_km=None,
+):
+    n = int(origin_xy.shape[0])
+    endpoint_map = {}
+    unique_points = []
+    for p in np.vstack([origin_xy, destination_xy]):
+        key = _round_meter_key(p[0], p[1])
+        if key in endpoint_map:
+            continue
+        endpoint_map[key] = len(unique_points)
+        unique_points.append((float(p[0]), float(p[1])))
+    unique_points = np.asarray(unique_points, dtype=float)
+    endpoint_pop = _estimate_endpoint_popularity(unique_points, poi_index)
+    endpoint_pop = np.clip(endpoint_pop, 1e-9, None)
+
+    origin_pop = np.zeros((n,), dtype=float)
+    destination_pop = np.zeros((n,), dtype=float)
+    for i in range(n):
+        oi = endpoint_map[_round_meter_key(origin_xy[i, 0], origin_xy[i, 1])]
+        di = endpoint_map[_round_meter_key(destination_xy[i, 0], destination_xy[i, 1])]
+        origin_pop[i] = endpoint_pop[oi]
+        destination_pop[i] = endpoint_pop[di]
+
+    dist_km = np.hypot(
+        origin_xy[:, 0] - destination_xy[:, 0],
+        origin_xy[:, 1] - destination_xy[:, 1],
+    ) / 1000.0
+    if tau_km is None:
+        tau = float(np.median(dist_km))
+        tau = max(tau, 0.5)
+    else:
+        tau = max(float(tau_km), 1e-6)
+    prior_raw = origin_pop * destination_pop * np.exp(-dist_km / tau)
+    prior_sum = float(np.sum(prior_raw))
+    if prior_sum <= 0:
+        return np.full((n,), 1.0 / float(n), dtype=float)
+    return prior_raw / prior_sum
+
+
+def _build_bayes_attack_context(
+    pairs_csv_path,
+    poi_shp_path,
+    attack_scope="open_world",
+    prior_mode="population",
+    open_world_size=5000,
+    open_world_seed=2026,
+    include_eval_pairs=True,
+    distance_decay_tau_km=None,
+):
+    key = (
+        str(Path(pairs_csv_path).resolve()),
+        str(Path(poi_shp_path).resolve()),
+        str(attack_scope),
+        str(prior_mode),
+        int(open_world_size),
+        int(open_world_seed),
+        bool(include_eval_pairs),
+        None if distance_decay_tau_km is None else float(distance_decay_tau_km),
+    )
+    if key in _BAYES_CONTEXT_CACHE:
+        return _BAYES_CONTEXT_CACHE[key]
+
+    dt = pd.read_csv(str(Path(pairs_csv_path).resolve()))
+    if len(dt) == 0:
+        raise ValueError(f"No rows found in {pairs_csv_path}")
+    poi_index = _build_poi_index(str(Path(poi_shp_path).resolve()))
+
+    if str(attack_scope) == "closed_world":
+        n = len(dt)
+        origin_xy = np.zeros((n, 2), dtype=float)
+        destination_xy = np.zeros((n, 2), dtype=float)
+        origin_sem = []
+        destination_sem = []
+        pair_keys = []
+        for i, row in enumerate(dt.itertuples()):
+            op = tuple(float(v) for v in str(getattr(row, "origin", "")).split(","))
+            dp = tuple(float(v) for v in str(getattr(row, "destination", "")).split(","))
+            if len(op) != 2 or len(dp) != 2:
+                raise ValueError(f"Invalid pair row at index {i} in {pairs_csv_path}")
+            ox, oy = _point_to_meter_xy(op)
+            dx, dy = _point_to_meter_xy(dp)
+            origin_xy[i, 0] = ox
+            origin_xy[i, 1] = oy
+            destination_xy[i, 0] = dx
+            destination_xy[i, 1] = dy
+            origin_sem.append(_semantic_level1_from_semtypes(getattr(row, "originType", "")))
+            destination_sem.append(
+                _semantic_level1_from_semtypes(getattr(row, "destinationType", ""))
+            )
+            pair_keys.append((_coord_key(op), _coord_key(dp)))
+        eval_pair_total = len(dt)
+        eval_pair_covered = len(dt)
+    elif str(attack_scope) == "open_world":
+        open_world = _build_open_world_candidate_pairs(
+            pairs_csv_path=pairs_csv_path,
+            poi_index=poi_index,
+            open_world_size=open_world_size,
+            open_world_seed=open_world_seed,
+            include_eval_pairs=include_eval_pairs,
+        )
+        origin_xy = open_world["originXY"]
+        destination_xy = open_world["destinationXY"]
+        origin_sem = open_world["originSem"]
+        destination_sem = open_world["destinationSem"]
+        pair_keys = open_world["pairKeys"]
+        eval_pair_total = open_world["evalPairTotal"]
+        eval_pair_covered = open_world["evalPairCovered"]
+    else:
+        raise ValueError(f"Unsupported attack_scope: {attack_scope}")
+
+    n = int(origin_xy.shape[0])
+    if n == 0:
+        raise ValueError("No candidate pairs in Bayesian context")
+
+    prior_name = str(prior_mode)
+    if prior_name == "uniform":
+        priors = np.full((n,), 1.0 / float(n), dtype=float)
+    elif prior_name == "population":
+        priors = _build_population_prior_for_candidates(
+            origin_xy,
+            destination_xy,
+            poi_index,
+            tau_km=distance_decay_tau_km,
+        )
+    elif prior_name == "empirical":
+        eval_counts = {}
+        for row in dt.itertuples():
+            op = tuple(float(v) for v in str(getattr(row, "origin", "")).split(","))
+            dp = tuple(float(v) for v in str(getattr(row, "destination", "")).split(","))
+            if len(op) != 2 or len(dp) != 2:
+                continue
+            k_eval = (_round_meter_key(*_point_to_meter_xy(op)), _round_meter_key(*_point_to_meter_xy(dp)))
+            eval_counts[k_eval] = eval_counts.get(k_eval, 0) + 1
+        priors = np.array([float(eval_counts.get(k, 0.0)) for k in pair_keys], dtype=float)
+        priors = priors + 1e-6
+        priors = priors / float(np.sum(priors))
+    else:
+        raise ValueError(f"Unsupported prior_mode: {prior_mode}")
+
     priors = np.clip(priors, 1e-300, None)
     log_prior = np.log(priors)
 
@@ -644,7 +907,6 @@ def _build_bayes_attack_context(pairs_csv_path, poi_shp_path):
     )
 
     domain_xy = np.unique(np.vstack([origin_xy, destination_xy]), axis=0)
-    poi_index = _build_poi_index(key[1])
     origin_centers, origin_s0, origin_d_center = _prepare_sageo_sensitive_local(
         origin_xy, poi_index
     )
@@ -666,6 +928,11 @@ def _build_bayes_attack_context(pairs_csv_path, poi_shp_path):
         "originDCenter": origin_d_center,
         "destinationDCenter": destination_d_center,
         "sageoLogZCache": {},
+        "attackScope": str(attack_scope),
+        "priorMode": str(prior_mode),
+        "candidateCount": int(n),
+        "evalPairTotal": int(eval_pair_total),
+        "evalPairCovered": int(eval_pair_covered),
     }
     _BAYES_CONTEXT_CACHE[key] = context
     return context
@@ -677,6 +944,24 @@ def _bayes_loglike_exp(points_xy, observed_xy, epsilon_scale):
         points_xy[:, 1] - float(observed_xy[1]),
     ) / 1000.0
     return -float(epsilon_scale) * d_km
+
+
+def _fmsr_marginal_likelihood(
+    points_xy,
+    observed_xy,
+    epsilon,
+    ratios=(0.3, 0.5, 0.7, 1.0),
+):
+    d_km = np.hypot(
+        points_xy[:, 0] - float(observed_xy[0]),
+        points_xy[:, 1] - float(observed_xy[1]),
+    ) / 1000.0
+    ratio_arr = np.asarray(list(ratios), dtype=float)
+    ratio_arr = np.clip(ratio_arr, 1e-6, None)
+    scales = float(epsilon) * ratio_arr / 2.0
+    log_weights = np.full((len(scales),), -np.log(float(len(scales))), dtype=float)
+    components = -scales[:, None] * d_km[None, :] + log_weights[:, None]
+    return _logsumexp(components, axis=0)
 
 
 def _sageo_logz(points_xy, domain_xy, epsilon, alpha, beta, s0, d_center):
@@ -774,10 +1059,9 @@ def _posterior_semantic_hit(
             beta=sageo_beta,
         )
     elif method_name == "fmsr":
-        # FMSR original implementation uses exp(-epsilon * distance / 2) style decay.
-        loglike_o = _bayes_loglike_exp(context["originXY"], obs_o, epsilon_scale=epsilon / 2.0)
-        loglike_d = _bayes_loglike_exp(
-            context["destinationXY"], obs_d, epsilon_scale=epsilon / 2.0
+        loglike_o = _fmsr_marginal_likelihood(context["originXY"], obs_o, epsilon=epsilon)
+        loglike_d = _fmsr_marginal_likelihood(
+            context["destinationXY"], obs_d, epsilon=epsilon
         )
     else:
         loglike_o = _bayes_loglike_exp(context["originXY"], obs_o, epsilon_scale=epsilon)
@@ -825,9 +1109,24 @@ def analyse_semantic_bayes_hit_rate(
     max_rows_per_file=None,
     sageo_alpha=2.0,
     sageo_beta=0.5,
+    attack_scope="open_world",
+    prior_mode="population",
+    open_world_size=5000,
+    open_world_seed=2026,
+    include_eval_pairs=True,
+    distance_decay_tau_km=None,
 ):
     gt_map = _load_ground_truth_pairs(pairs_csv_path)
-    context = _build_bayes_attack_context(pairs_csv_path, poi_shp_path)
+    context = _build_bayes_attack_context(
+        pairs_csv_path=pairs_csv_path,
+        poi_shp_path=poi_shp_path,
+        attack_scope=attack_scope,
+        prior_mode=prior_mode,
+        open_world_size=open_world_size,
+        open_world_seed=open_world_seed,
+        include_eval_pairs=include_eval_pairs,
+        distance_decay_tau_km=distance_decay_tau_km,
+    )
     rates = []
 
     for file_path in file_paths:
